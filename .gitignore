@@ -1,0 +1,9 @@
+.projectmem/
+.codex/
+*.log
+.gradle/
+.idea/
+*.iml
+build/
+run/
+out/

@@ -1,0 +1,76 @@
+plugins {
+    id 'net.fabricmc.fabric-loom-remap' version '1.18.4'
+    // Loom needs the Kotlin plugin to remap Fzzy Config's reflection metadata.
+    id 'org.jetbrains.kotlin.jvm' version '2.5.0'
+}
+
+version = '0.1.0-dev'
+group = 'dev.bcl'
+
+repositories {
+    maven {
+        url = 'https://maven.fzzyhmstrs.me/'
+        content { includeGroup 'me.fzzyhmstrs' }
+    }
+    exclusiveContent {
+        forRepository { maven { url = 'https://api.modrinth.com/maven' } }
+        filter { includeGroup 'maven.modrinth' }
+    }
+}
+
+dependencies {
+    minecraft 'com.mojang:minecraft:1.21.1'
+    mappings 'net.fabricmc:yarn:1.21.1+build.3:v2'
+    modImplementation 'net.fabricmc:fabric-loader:0.19.5'
+    modImplementation 'net.fabricmc.fabric-api:fabric-api:0.116.19+1.21.1'
+    modImplementation 'maven.modrinth:better-combat:2.4.0+1.21.1-fabric'
+    // Loom strips nested mods when remapping Better Combat for development.
+    modImplementation 'maven.modrinth:tiny-config:3.1.0-fabric'
+    modImplementation 'maven.modrinth:playeranimator:CkedfDp3'
+    modImplementation 'maven.modrinth:cloth-config:cJ3qekXn'
+
+    if (project.simplySwords.toBoolean() || project.viewer == 'rei') {
+        modRuntimeOnly 'maven.modrinth:architectury-api:WklfM1A0'
+    }
+    if (project.simplySwords.toBoolean()) {
+        modRuntimeOnly 'maven.modrinth:simply-swords:3uFjo0ii'
+        modRuntimeOnly 'maven.modrinth:6avVoBVB:JNwqmYnu' // Simply Tooltips
+        modRuntimeOnly 'me.fzzyhmstrs:fzzy_config:0.7.7+1.21'
+        modRuntimeOnly 'net.fabricmc:fabric-language-kotlin:1.14.4+kotlin.2.5.0'
+    }
+    switch (project.viewer) {
+        case 'jei':
+            modImplementation 'maven.modrinth:jei:VCxABAyw'
+            modRuntimeOnly 'maven.modrinth:7tEfOcA7:hlx3ja31' // Mezz Config
+            break
+        case 'rei':
+            modImplementation 'maven.modrinth:rei:aWzTESNC'
+            break
+        case 'none':
+            break
+        default:
+            throw new GradleException('Use -Pviewer=jei, rei or none')
+    }
+}
+
+tasks.withType(JavaCompile).configureEach {
+    options.release = 21
+    options.encoding = 'UTF-8'
+}
+
+processResources {
+    inputs.property 'version', project.version
+    filesMatching('fabric.mod.json') { expand version: project.version }
+}
+
+// The smoke mod and its saves are isolated from normal development and release builds.
+if (project.hasProperty('bclSmoke')) {
+    loom.runs.client.runDir = 'build/smoke'
+    sourceSets.create('smoke') {
+        compileClasspath += sourceSets.main.output + sourceSets.main.compileClasspath
+    }
+    tasks.named('runClient') {
+        dependsOn smokeClasses
+        classpath sourceSets.smoke.output
+    }
+}
