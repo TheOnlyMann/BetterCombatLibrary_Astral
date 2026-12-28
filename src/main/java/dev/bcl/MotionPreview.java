@@ -39,6 +39,7 @@ final class MotionPreview {
     final AttackPreview hitbox = new AttackPreview();
     String animationId;
     private int elapsed;
+    private float duration;
     private boolean hold;
     int frame;
     int x, y, width, height;
@@ -95,7 +96,12 @@ final class MotionPreview {
         var value = attack.getAsJsonPrimitive("upswing");
         float upswing = value != null && value.isNumber() ? value.getAsFloat() : 0.5f;
         upswing = Math.clamp(upswing, 0f, 1f) * BetterCombatMod.config.getUpswingMultiplier();
-        frame = -Math.max(1, Math.round(20 * upswing));
+        var speed = Bcl.EXTENSION ? attack.getAsJsonPrimitive("attack_speed_multiplier") : null;
+        duration = 20f;
+        // Bound the synchronous seek to impact in the trail editor.
+        if (speed != null && speed.isNumber() && speed.getAsFloat() > 0)
+            duration = Math.clamp(20f / speed.getAsFloat(), 1f, 200f);
+        frame = -Math.max(1, Math.round(duration * upswing));
         var attributes = draft.attributes;
         double base = client.player.getAttributeBaseValue(EntityAttributes.PLAYER_ENTITY_INTERACTION_RANGE);
         var range = attributes.getAsJsonPrimitive("attack_range");
@@ -110,7 +116,7 @@ final class MotionPreview {
             if (hold) frame = 2;
             return;
         }
-        animator.playAttackAnimation(animation.toString(), AnimatedHand.from(off, two), 20f,
+        animator.playAttackAnimation(animation.toString(), AnimatedHand.from(off, two), duration,
                 Math.clamp(upswing, 0.01f, 0.99f));
         if (hold) while (frame < 2) tick();
     }
@@ -124,7 +130,7 @@ final class MotionPreview {
     }
 
     boolean finished() {
-        return elapsed >= 26;
+        return elapsed >= duration + 6;
     }
 
     boolean contains(double mx, double my) {

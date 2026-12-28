@@ -4,13 +4,17 @@ plugins {
     id 'org.jetbrains.kotlin.jvm' version '2.5.0'
 }
 
-version = '0.1.0-dev'
+version = '0.1.0'
 group = 'dev.bcl'
 
 repositories {
     maven {
         url = 'https://maven.fzzyhmstrs.me/'
         content { includeGroup 'me.fzzyhmstrs' }
+    }
+    maven {
+        url = 'https://maven.bawnorton.com/releases'
+        content { includeGroup 'com.github.bawnorton.mixinsquared' }
     }
     exclusiveContent {
         forRepository { maven { url = 'https://api.modrinth.com/maven' } }
@@ -35,6 +39,13 @@ dependencies {
     if (project.simplySwords.toBoolean()) {
         modRuntimeOnly 'maven.modrinth:simply-swords:3uFjo0ii'
         modRuntimeOnly 'maven.modrinth:6avVoBVB:JNwqmYnu' // Simply Tooltips
+    }
+    if (project.betterCombatExtension.toBoolean()) {
+        modRuntimeOnly 'maven.modrinth:bettercombat-extension:YP4U9QNo'
+        // Loom strips the nested mod that cancels conflicting Better Combat mixins.
+        modRuntimeOnly 'com.github.bawnorton.mixinsquared:mixinsquared-fabric:0.3.6-beta.1'
+    }
+    if (project.simplySwords.toBoolean() || project.betterCombatExtension.toBoolean()) {
         modRuntimeOnly 'me.fzzyhmstrs:fzzy_config:0.7.7+1.21'
         modRuntimeOnly 'net.fabricmc:fabric-language-kotlin:1.14.4+kotlin.2.5.0'
     }

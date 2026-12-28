@@ -14,6 +14,7 @@ import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
 import net.fabricmc.fabric.api.client.keybinding.v1.KeyBindingHelper;
 import net.fabricmc.fabric.api.client.networking.v1.ClientPlayConnectionEvents;
 import net.fabricmc.fabric.api.event.lifecycle.v1.ServerLifecycleEvents;
+import net.fabricmc.loader.api.FabricLoader;
 import net.minecraft.client.MinecraftClient;
 import net.minecraft.client.option.KeyBinding;
 import net.minecraft.registry.Registries;
@@ -38,6 +39,7 @@ import java.util.TreeMap;
 import java.util.concurrent.ConcurrentHashMap;
 
 public final class Bcl implements ClientModInitializer {
+    static final boolean EXTENSION = FabricLoader.getInstance().isModLoaded("bettercombatextension");
     private static final Logger LOG = LoggerFactory.getLogger("BCL");
     private final MinecraftClient client = MinecraftClient.getInstance();
     private IntegratedServer server;
@@ -130,6 +132,7 @@ public final class Bcl implements ClientModInitializer {
         index.parents.clear();
         library.putAll(pack.presets);
         var presets = new TreeMap<String, JsonObject>();
+        var overrides = new HashMap<String, JsonObject>();
         var resources = server.getResourceManager().findResources(PresetPack.FOLDER, id -> id.getPath().endsWith(".json"));
         for (var entry : resources.entrySet()) {
             var key = entry.getKey();
@@ -143,6 +146,7 @@ public final class Bcl implements ClientModInitializer {
                     if (!root.has("attributes") || root.getAsJsonObject("attributes").size() == 0) continue;
                     var container = RegistryAccess.containers().get(id);
                     if (container == null) continue;
+                    if (!EXTENSION) overrides.put(id.toString(), root.getAsJsonObject("attributes"));
                     root = JsonParser.parseString(WeaponAttributesHelper.encode(container)).getAsJsonObject();
                     root.remove("parent");
                 }
@@ -154,10 +158,44 @@ public final class Bcl implements ClientModInitializer {
             }
         }
         library.putAll(presets);
+        for (String id : overrides.keySet()) {
+            if (library.containsKey(id)) restoreExtension(id, overrides);
+        }
         index.build(library.keySet(), items.keySet());
         animations = PlayerAnimationRegistry.getAnimations().entrySet().stream()
                 .filter(e -> e.getValue() instanceof KeyframeAnimation)
                 .map(e -> e.getKey().toString()).sorted().toList();
+    }
+
+    // Without the extension, Better Combat drops its fields when flattening derived presets.
+    void restoreExtension(String id, Map<String, JsonObject> overrides) {
+        var result = library.get(id).getAsJsonObject("attributes");
+        var attacks = result.getAsJsonArray("attacks");
+        int count = attacks.size();
+        var visited = new HashSet<String>();
+        for (; id != null && visited.add(id); id = index.parents.get(id)) {
+            var attrs = overrides.get(id);
+            if (attrs == null && library.containsKey(id)) attrs = library.get(id).getAsJsonObject("attributes");
+            if (attrs == null) continue;
+            if (!result.has("two_handed_pose") && attrs.has("two_handed_pose") && !attrs.get("two_handed_pose").isJsonNull())
+                result.add("two_handed_pose", attrs.get("two_handed_pose"));
+            if (!attrs.has("attacks") || !attrs.get("attacks").isJsonArray()) continue;
+            var source = attrs.getAsJsonArray("attacks");
+            if (source.isEmpty()) continue;
+            count = Math.min(count, source.size());
+            for (int i = 0; i < count; i++) {
+                if (!source.get(i).isJsonObject()) continue;
+                var from = source.get(i).getAsJsonObject();
+                var to = attacks.get(i).getAsJsonObject();
+                for (String key : List.of("attack_speed_multiplier", "stamina_cost_multiplier", "damage_type")) {
+                    if (to.has(key) || !from.has(key) || !from.get(key).isJsonPrimitive()) continue;
+                    var value = from.getAsJsonPrimitive(key);
+                    if (index.parents.containsKey(id) && (key.equals("damage_type")
+                            ? value.getAsString().isEmpty() : value.isNumber() && value.getAsFloat() == 1f)) continue;
+                    to.add(key, value);
+                }
+            }
+        }
     }
 
     void select(String id) {

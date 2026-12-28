@@ -1,5 +1,7 @@
 package dev.bcl;
 
+import com.google.gson.JsonObject;
+import com.google.gson.JsonParser;
 import net.bettercombat.logic.WeaponRegistry;
 import net.bettercombat.logic.PlayerAttackHelper;
 import net.bettercombat.client.particle.SlashParticleUtil;
@@ -66,6 +68,28 @@ public final class Smoke implements ClientModInitializer {
     private static void search(MinecraftClient mc, String query) {
         mc.currentScreen.children().stream().filter(TextFieldWidget.class::isInstance)
                 .map(TextFieldWidget.class::cast).findFirst().orElseThrow().setText(query);
+    }
+
+    private static void type(EditorScreen screen, String label, String text) {
+        screen.children().stream().filter(TextFieldWidget.class::isInstance).map(TextFieldWidget.class::cast)
+                .filter(field -> field.getMessage().getString().equals(label)).findFirst().orElseThrow().setText(text);
+    }
+
+    private static void checkExtension(JsonObject attributes) {
+        var attack = attributes.getAsJsonArray("attacks").get(0).getAsJsonObject();
+        check(Draft.value(attributes, "two_handed_pose").equals("bettercombat:pose_two_handed_sword")
+                && attack.get("attack_speed_multiplier").getAsFloat() == 1.25f
+                && attack.get("stamina_cost_multiplier").getAsFloat() == 0.75f
+                && Draft.value(attack, "damage_type").equals("minecraft:magic"), "Extension data lost");
+    }
+
+    private void checkSelection(EditorScreen screen, int index, String suffix, String order) {
+        String id = Draft.value(editor.draft.attack(), "animation");
+        check(editor.draft.index == index && id.endsWith(suffix), "Wrong attack selected: " + id);
+        check(screen.motion.animationId.equals(id), "Motion out of sync");
+        check(screen.children().stream().anyMatch(w -> w instanceof TextFieldWidget field
+                && field.getMessage().getString().equals("Animation") && field.getText().equals(id)), "Stale animation field");
+        check(order.equals(editor.draft.attacks.toString()), "Navigation reordered attacks");
     }
 
     private boolean preview(MinecraftClient mc) {
@@ -161,8 +185,68 @@ public final class Smoke implements ClientModInitializer {
                 check(editor.draft.index == 0 && Draft.value(editor.draft.attack(), "animation").endsWith("_right"), "Previous");
                 press(mc, "Next");
                 check(editor.draft.index == 1 && motion.yaw == 55, "Next or rotation");
+                String order = editor.draft.attacks.toString();
+                press(mc, "↑");
+                checkSelection(screen, 0, "_right", order);
+                press(mc, "↓");
+                checkSelection(screen, 1, "_left", order);
+                screen.keyPressed(GLFW.GLFW_KEY_DOWN, 0, 0);
+                checkSelection(screen, 1, "_left", order);
+                screen.keyPressed(GLFW.GLFW_KEY_UP, 0, 0);
+                checkSelection(screen, 0, "_right", order);
+                screen.keyPressed(GLFW.GLFW_KEY_UP, 0, 0);
+                checkSelection(screen, 0, "_right", order);
+                screen.keyPressed(GLFW.GLFW_KEY_DOWN, 0, 0);
+                checkSelection(screen, 1, "_left", order);
                 press(mc, "2/2");
+                press(mc, "Move up");
+                check(editor.draft.index == 0 && !order.equals(editor.draft.attacks.toString())
+                        && Draft.value(editor.draft.attack(), "animation").endsWith("_left"), "Move up");
+                press(mc, "Move down");
+                check(editor.draft.index == 1 && order.equals(editor.draft.attacks.toString()), "Move down");
+            }
+            case 5 -> {
+                screenshot(mc, "attack-order");
                 press(mc, "View");
+                float upswing = 0.5f * net.bettercombat.BetterCombatMod.config.getUpswingMultiplier();
+                check(screen.children().stream().anyMatch(w -> w instanceof ButtonWidget b
+                        && b.getMessage().getString().equals("Extension")) == Bcl.EXTENSION, "Extension visibility");
+                if (!Bcl.EXTENSION) {
+                    var test = new Bcl();
+                    test.library.put("base", JsonParser.parseString("""
+                            {"attributes":{"two_handed_pose":"bettercombat:pose_two_handed_sword","attacks":[
+                            {"attack_speed_multiplier":1.25,"damage_type":"minecraft:magic"}]}}
+                            """).getAsJsonObject());
+                    test.library.put("child", editor.draft.root);
+                    test.index.parents.put("child", "base");
+                    test.restoreExtension("child", java.util.Map.of("child", JsonParser.parseString("""
+                            {"attacks":[{"attack_speed_multiplier":1,"stamina_cost_multiplier":0.75,"damage_type":""}]}
+                            """).getAsJsonObject()));
+                    checkExtension(editor.draft.attributes);
+                    press(mc, "Previous");
+                    check(motion.frame == -Math.round(20 * upswing), "Extension timing active without mod");
+                    return true;
+                }
+                press(mc, "Properties");
+                type(screen, "Two-handed pose", "bettercombat:pose_two_handed_sword");
+                press(mc, "Attacks 2");
+                press(mc, "Extension");
+                type(screen, "Attack speed ×", "2");
+                check(motion.frame == -Math.round(10 * upswing), "Speed did not update impact");
+                press(mc, "Reset");
+                check(!editor.draft.attack().has("attack_speed_multiplier") && motion.frame == -Math.round(20 * upswing), "Reset speed");
+                press(mc, "Previous");
+                type(screen, "Attack speed ×", "1.25");
+                type(screen, "Stamina cost ×", "0.75");
+                press(mc, "Find");
+                search(mc, "minecraft:magic");
+                press(mc, "minecraft:magic");
+                check(motion.frame == -Math.round(16 * upswing), "Extension timing");
+                checkExtension(editor.draft.attributes);
+            }
+            case 6 -> {
+                screenshot(mc, "extension");
+                press(mc, "Back");
                 return true;
             }
         }
@@ -224,7 +308,6 @@ public final class Smoke implements ClientModInitializer {
                 press(mc, "Attacks 1");
             }
             case 5 -> {
-                press(mc, "↑");
                 press(mc, "↓");
                 press(mc, "−");
                 editor.draft.attack().addProperty("damage_multiplier", 1.37);
@@ -326,6 +409,9 @@ public final class Smoke implements ClientModInitializer {
             case 12 -> {
                 if (editor.busy) return;
                 check(damage() == 1.37, "Save: " + editor.status + " " + damage());
+                checkExtension(editor.library.get("bcl:presets/smoke").getAsJsonObject("attributes"));
+                if (Bcl.EXTENSION) checkExtension(new com.google.gson.Gson().toJsonTree(
+                        WeaponRegistry.getAttributes(mc.player.getMainHandStack())).getAsJsonObject());
                 var hand = PlayerAttackHelper.getCurrentAttack(mc.player, 0);
                 check(hand.attack().conditions().length == 2, "Condition persistence");
                 check(hand.attack().swingSound().id().equals("bettercombat:axe_slash"), "Sound persistence");
@@ -380,6 +466,8 @@ public final class Smoke implements ClientModInitializer {
                 check(damage() == 1.46, "External change reload: " + editor.status);
                 check(editor.status.contains("External changes"), "Stale draft warning");
                 editor.select("bcl:presets/smoke");
+                checkExtension(editor.draft.attributes);
+                System.out.println("BCL Extension round trip passed, installed=" + Bcl.EXTENSION);
                 editor.draft.targets.clear();
                 press(mc, "Save & apply");
             }

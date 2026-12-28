@@ -61,7 +61,7 @@ final class Draft {
         if (obj.has(key)) return obj.get(key).isJsonNull() ? "" : obj.get(key).getAsString();
         // Show Better Combat defaults without adding omitted fields to the file.
         return switch (key) {
-            case "damage_multiplier" -> "1";
+            case "damage_multiplier", "attack_speed_multiplier", "stamina_cost_multiplier" -> "1";
             case "angle", "upswing", "range_bonus", "x_addition", "y_addition", "z_addition",
                     "local_yaw", "pitch_addition", "roll_set" -> "0";
             default -> "";
@@ -126,6 +126,14 @@ final class Draft {
                 if (a.has("conditions")) for (var cond : a.getAsJsonArray("conditions"))
                     WeaponAttributes.Condition.valueOf(cond.getAsString());
                 if (a.has("swing_sound")) resource(value(a.getAsJsonObject("swing_sound"), "id"));
+                if (Bcl.EXTENSION) {
+                    float speed = (float) number(a, "attack_speed_multiplier");
+                    float stamina = (float) number(a, "stamina_cost_multiplier");
+                    if (!Float.isFinite(speed) || speed <= 0 || !Float.isFinite(stamina) || stamina < 0)
+                        throw new IllegalArgumentException("Attack speed must be positive and stamina cost must be ≥ 0.");
+                    String type = value(a, "damage_type");
+                    if (!type.isEmpty()) resource(type);
+                }
                 if (a.has("trail_particles")) for (var element : a.getAsJsonArray("trail_particles"))
                     validatePlacement(element.getAsJsonObject());
             } catch (RuntimeException ex) {

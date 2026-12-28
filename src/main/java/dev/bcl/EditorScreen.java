@@ -13,9 +13,11 @@ import net.minecraft.client.sound.PositionedSoundInstance;
 import net.minecraft.sound.SoundEvent;
 import net.minecraft.item.ItemStack;
 import net.minecraft.registry.Registries;
+import net.minecraft.registry.RegistryKeys;
 import net.minecraft.text.Text;
 import net.minecraft.util.Identifier;
 import net.minecraft.util.Util;
+import org.lwjgl.glfw.GLFW;
 
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -32,7 +34,7 @@ final class EditorScreen extends Screen {
     private record Label(int x, int y, String text) {}
     private record Icon(int x, int y, ItemStack stack, boolean linked) {}
     private static final int ANIMATIONS = 4, SOUNDS = 5, CONDITIONS = 6, TRAILS = 7, COLORS = 8,
-            TRAIL_PRESETS = 9, PREVIEW_WEAPON = 10;
+            TRAIL_PRESETS = 9, PREVIEW_WEAPON = 10, EXTENSION = 11, DAMAGE_TYPES = 12;
     final MotionPreview motion = new MotionPreview();
     private boolean showList;
     private String lastAnimation;
@@ -84,7 +86,7 @@ final class EditorScreen extends Screen {
                             .thenComparing(s -> s)).toList();
         }
         if (target == TRAILS && tab != COLORS && tab != TRAIL_PRESETS) trails.index = 0;
-        if (target == 2) showList = false;
+        if (target == 2 || target == EXTENSION) showList = false;
         tab = target;
         page = 0;
         query = "";
@@ -104,9 +106,9 @@ final class EditorScreen extends Screen {
             int target = i;
             button(i * col, 21, col - 2, tabs[i], () -> open(target)).active = tab != i;
         }
-        if (tab == 0 || itemGrid() || tab == ANIMATIONS || tab == SOUNDS || tab == TRAIL_PRESETS) browser();
+        if (tab == 0 || itemGrid() || tab == ANIMATIONS || tab == SOUNDS || tab == TRAIL_PRESETS || tab == DAMAGE_TYPES) browser();
         if (tab == 1) properties(d);
-        if (tab == 2) combo(d);
+        if (tab == 2 || tab == EXTENSION) combo(d);
         if (tab == CONDITIONS) conditions(d);
         if (tab == TRAILS) {
             int side = span * 2 / 5;
@@ -175,7 +177,7 @@ final class EditorScreen extends Screen {
         });
         property(0, 120, span, "Pose", a, "pose", false);
         property(0, 156, half - 3, "Off-hand pose", a, "off_hand_pose", false);
-        property(half, 156, half, "Two-handed pose", a, "two_handed_pose", false);
+        if (Bcl.EXTENSION) property(half, 156, half, "Two-handed pose", a, "two_handed_pose", false);
     }
 
     private void combo(Draft d) {
@@ -194,19 +196,15 @@ final class EditorScreen extends Screen {
             icons.add(new Icon(left + side - 21, 49, stack, false));
         }
         int edge = (side - 48) / 2;
-        var previous = button(0, y, edge, edge >= 50 ? "Previous" : "<", () -> { d.index--; open(2); });
-        previous.setTooltip(Tooltip.of(Text.literal("Previous attack")));
-        previous.active = d.index > 0;
+        navigationButton(0, y, edge, edge >= 50 ? "Previous" : "<", -1);
+        navigationButton(side - edge, y, edge, edge >= 50 ? "Next" : ">", 1);
         button(edge + 1, y, side - edge * 2 - 2, showList ? "View" : "Replay", () -> {
-            if (showList) open(2);
+            if (showList) open(tab);
             else motion.replay(connected());
         });
-        var next = button(side - edge, y, edge, edge >= 50 ? "Next" : ">", () -> { d.index++; open(2); });
-        next.setTooltip(Tooltip.of(Text.literal("Next attack")));
-        next.active = d.index + 1 < d.attacks.size();
         int q = (side - 42) / 4;
-        button(0, y + 21, q, "↑", () -> { d.move(-1); clearAndInit(); }).active = d.index > 0;
-        button(q, y + 21, q, "↓", () -> { d.move(1); clearAndInit(); }).active = d.index + 1 < d.attacks.size();
+        navigationButton(0, y + 21, q, "↑", -1);
+        navigationButton(q, y + 21, q, "↓", 1);
         button(2 * q, y + 21, side - 4 * q, (d.index + 1) + "/" + d.attacks.size(), () -> {
             showList = !showList;
             clearAndInit();
@@ -220,6 +218,10 @@ final class EditorScreen extends Screen {
             clearAndInit();
         }).active = d.attacks.size() > 1;
         JsonObject a = d.attack();
+        if (tab == EXTENSION) {
+            extension(d, x, w);
+            return;
+        }
         property(x, 46, w - 23, "Animation", a, "animation", false);
         button(span - 21, 57, 21, "…", () -> open(ANIMATIONS))
                 .setTooltip(Tooltip.of(Text.literal("Find animation")));
@@ -252,26 +254,88 @@ final class EditorScreen extends Screen {
         button(span - 76, 146, 37, "Find", () -> open(SOUNDS));
         button(span - 38, 146, 38, "Play", () -> play(Draft.value(sound, "id")));
         int count = a.has("conditions") ? a.getAsJsonArray("conditions").size() : 0;
-        button(x, 173, w / 2 - 2, "Conditions " + count, () -> open(CONDITIONS));
-        button(x + w / 2, 173, w / 2, "Trails", () -> open(TRAILS));
+        int end = Bcl.EXTENSION ? w - third : w;
+        int split = Math.max(72, end / 2);
+        button(x, 173, split - 2, "Conditions " + count, () -> open(CONDITIONS));
+        button(x + split, 173, end - split, "Trails", () -> open(TRAILS));
+        if (Bcl.EXTENSION) button(x + end + 2, 173, third - 2, "Extension", () -> open(EXTENSION));
+    }
+
+    private void extension(Draft d, int x, int w) {
+        var attack = d.attack();
+        labels.add(new Label(x, 49, "Extension · Attack " + (d.index + 1)));
+        multiplier(x, 66, w / 2 - 2, "Attack speed ×", "attack_speed_multiplier");
+        multiplier(x + w / 2, 66, w - w / 2, "Stamina cost ×", "stamina_cost_multiplier")
+                .setTooltip(Tooltip.of(Text.literal("Requires Stamina Attributes in combat.")));
+        property(x, 102, w - 45, "Damage type", attack, "damage_type", false);
+        button(x + w - 43, 113, 43, "Find", () -> open(DAMAGE_TYPES));
+        labels.add(new Label(x, 143, "Blank fields use defaults."));
+        button(x, 173, w / 2 - 2, "Reset", () -> {
+            attack.remove("attack_speed_multiplier");
+            attack.remove("stamina_cost_multiplier");
+            attack.remove("damage_type");
+            d.dirty = true;
+            clearAndInit();
+        });
+        button(x + w / 2, 173, w - w / 2, "Back", () -> open(2));
+    }
+
+    private TextFieldWidget multiplier(int x, int y, int w, String label, String key) {
+        var attack = session.draft.attack();
+        var box = field(x, y, w, label, attack.has(key) ? Draft.value(attack, key) : "", v -> {
+            if (v.isBlank()) attack.remove(key);
+            else Draft.putNumber(attack, key, v);
+            session.draft.dirty = true;
+            if (key.equals("attack_speed_multiplier") && !showList) motion.replay(connected());
+        });
+        box.setPlaceholder(Text.literal("1.0"));
+        return box;
+    }
+
+    private void selectAttack(int index) {
+        Draft d = session.draft;
+        if (index < 0 || index >= d.attacks.size()) return;
+        d.index = index;
+        open(tab);
+    }
+
+    private void navigationButton(int x, int y, int width, String title, int step) {
+        Draft d = session.draft;
+        int index = d.index + step;
+        var b = button(x, y, width, title, () -> selectAttack(index));
+        b.active = index >= 0 && index < d.attacks.size();
+        b.setTooltip(Tooltip.of(Text.literal(step < 0 ? "Previous attack" : "Next attack")));
+    }
+
+    @Override public boolean keyPressed(int keyCode, int scanCode, int modifiers) {
+        if ((tab == 2 || tab == EXTENSION) && modifiers == 0 && !(getFocused() instanceof TextFieldWidget)
+                && (keyCode == GLFW.GLFW_KEY_UP || keyCode == GLFW.GLFW_KEY_DOWN)) {
+            selectAttack(session.draft.index + (keyCode == GLFW.GLFW_KEY_UP ? -1 : 1));
+            return true;
+        }
+        return super.keyPressed(keyCode, scanCode, modifiers);
     }
 
     private void attackList(Draft d, int side) {
-        int rows = (height - 110) / 20;
+        int half = side / 2;
+        button(0, height - 107, half - 1, "Move up", () -> { d.move(-1); clearAndInit(); }).active = d.index > 0;
+        button(half, height - 107, side - half, "Move down", () -> { d.move(1); clearAndInit(); })
+                .active = d.index + 1 < d.attacks.size();
+        int rows = (height - 153) / 20;
         first = Math.clamp(first, Math.max(0, d.index - rows + 1), d.index);
         for (int i = first; i < Math.min(first + rows, d.attacks.size()); i++) {
             int index = i;
             String animation = Draft.value(d.attacks.get(i).getAsJsonObject(), "animation");
             String name = animation.substring(animation.indexOf(':') + 1).replace("one_handed_", "").replace("two_handed_", "");
             var row = button(0, 46 + (i - first) * 20, side, (i + 1) + " " + textRenderer.trimToWidth(name, side - 28),
-                    () -> { d.index = index; open(2); });
+                    () -> selectAttack(index));
             row.active = i != d.index;
             row.setTooltip(Tooltip.of(Text.literal(animation)));
         }
     }
 
     private boolean hasViewer() {
-        return tab == ANIMATIONS || tab == TRAILS || (tab == 2 && !showList);
+        return tab == ANIMATIONS || tab == TRAILS || ((tab == 2 || tab == EXTENSION) && !showList);
     }
 
     @Override public void tick() {
@@ -420,6 +484,7 @@ final class EditorScreen extends Screen {
             case PREVIEW_WEAPON -> "Choose preview weapon";
             case TRAIL_PRESETS -> "Find trail preset";
             case SOUNDS -> "Find sound · " + sounds.size();
+            case DAMAGE_TYPES -> "Find damage type";
             case 3 -> "Green saved / Blue linked";
             default -> nested ? folderTitle(folders.peek()) : "Find preset or weapon ID";
         };
@@ -436,6 +501,8 @@ final class EditorScreen extends Screen {
                 open(TRAILS);
             }).setTooltip(Tooltip.of(Text.literal("Replace this attack's trail with a trail_particles array.")));
             button(span - 74, 54, 74, "Back", () -> open(TRAILS));
+        } else if (tab == DAMAGE_TYPES) {
+            button(span - 74, 54, 74, "Back", () -> open(EXTENSION));
         } else if (tab == ANIMATIONS || tab == SOUNDS) {
             if (tab == SOUNDS) button(span - right, 54, 72, "Stop", this::stopSound);
             button(span - 74, 54, 74, "Back", () -> open(2));
@@ -503,6 +570,8 @@ final class EditorScreen extends Screen {
         java.util.Collection<String> source = switch (tab) {
             case ANIMATIONS -> session.animations;
             case SOUNDS -> sounds;
+            case DAMAGE_TYPES -> client.world.getRegistryManager().get(RegistryKeys.DAMAGE_TYPE)
+                    .getIds().stream().map(Identifier::toString).sorted().toList();
             case TRAIL_PRESETS -> trails.presets.keySet();
             case 0 -> match.isEmpty() ? session.index.children.getOrDefault(folders.isEmpty() ? "" : folders.peek(), List.of())
                     : session.library.keySet();
@@ -527,6 +596,12 @@ final class EditorScreen extends Screen {
                     open(2);
                 }).setTooltip(Tooltip.of(Text.literal(id)));
                 button(span - 44, y, 44, "Play", () -> play(id));
+            } else if (tab == DAMAGE_TYPES) {
+                button(0, y, span, textRenderer.trimToWidth(id, span - 10), () -> {
+                    session.draft.attack().addProperty("damage_type", id);
+                    session.draft.dirty = true;
+                    open(EXTENSION);
+                }).setTooltip(Tooltip.of(Text.literal(id)));
             } else if (tab == TRAIL_PRESETS) {
                 button(0, y, span, textRenderer.trimToWidth(id, span - 10), () -> {
                     trails.apply(trails.presets.get(id));
