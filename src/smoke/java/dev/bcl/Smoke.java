@@ -70,9 +70,17 @@ public final class Smoke implements ClientModInitializer {
                 .map(TextFieldWidget.class::cast).findFirst().orElseThrow().setText(query);
     }
 
-    private static void type(EditorScreen screen, String label, String text) {
-        screen.children().stream().filter(TextFieldWidget.class::isInstance).map(TextFieldWidget.class::cast)
-                .filter(field -> field.getMessage().getString().equals(label)).findFirst().orElseThrow().setText(text);
+    private static TextFieldWidget input(EditorScreen screen, String label) {
+        return screen.children().stream().filter(TextFieldWidget.class::isInstance).map(TextFieldWidget.class::cast)
+                .filter(field -> field.getMessage().getString().equals(label)).findFirst().orElseThrow();
+    }
+
+    private static void beside(EditorScreen screen, String label, String action) {
+        var field = input(screen, label);
+        screen.children().stream().filter(ButtonWidget.class::isInstance).map(ButtonWidget.class::cast)
+                .filter(b -> b.active && b.getMessage().getString().equals(action)
+                        && b.getY() == field.getY() - 1 && b.getX() > field.getX())
+                .min(java.util.Comparator.comparingInt(ButtonWidget::getX)).orElseThrow().onPress();
     }
 
     private static void checkExtension(JsonObject attributes) {
@@ -81,6 +89,42 @@ public final class Smoke implements ClientModInitializer {
                 && attack.get("attack_speed_multiplier").getAsFloat() == 1.25f
                 && attack.get("stamina_cost_multiplier").getAsFloat() == 0.75f
                 && Draft.value(attack, "damage_type").equals("minecraft:magic"), "Extension data lost");
+    }
+
+    private static void checkSteps(EditorScreen screen) {
+        beside(screen, "Damage ×", "+");
+        check(input(screen, "Damage ×").getText().equals("1.1"), "Step from implicit damage");
+        beside(screen, "Damage ×", "×");
+        for (String key : new String[]{"damage_multiplier", "upswing", "attack_speed_multiplier", "stamina_cost_multiplier"}) {
+            check(Draft.step(key, "0.1", 1, true).equals("0.15"), "Fine step " + key);
+            check(Draft.step(key, "0.05", -1, false).equals("0"), "Lower limit " + key);
+        }
+        beside(screen, "Angle", "−");
+        check(input(screen, "Angle").getText().equals("105") && Draft.step("angle", "105", 1, true).equals("110")
+                && Draft.step("angle", "355", 1, false).equals("360"), "Angle steps");
+        beside(screen, "Angle", "+");
+        var upswing = input(screen, "Upswing");
+        upswing.setText("0.95");
+        beside(screen, "Upswing", "+");
+        upswing.setText("1.1");
+        check(upswing.getText().equals("1"), "Upswing upper limit");
+        if (!Bcl.EXTENSION) return;
+        beside(screen, "Stamina ×", "−");
+        check(input(screen, "Stamina ×").getText().equals("0.9"), "Stamina step");
+        input(screen, "Speed ×").setText("0.1");
+        beside(screen, "Speed ×", "−");
+        screen.tick();
+        check(input(screen, "Speed ×").getText().equals("0") && screen.motion.frame == -1, "Zero speed");
+        beside(screen, "Speed ×", "+");
+        check(screen.motion.frame < -1, "Speed preview did not restart");
+    }
+
+    private static void checkExtensionFields(EditorScreen screen, String... labels) {
+        for (String label : labels) {
+            boolean shown = screen.children().stream().anyMatch(w -> w instanceof TextFieldWidget field
+                    && field.getMessage().getString().equals(label));
+            check(shown == Bcl.EXTENSION, "Unexpected visibility for " + label);
+        }
     }
 
     private void checkSelection(EditorScreen screen, int index, String suffix, String order) {
@@ -209,8 +253,16 @@ public final class Smoke implements ClientModInitializer {
                 screenshot(mc, "attack-order");
                 press(mc, "View");
                 float upswing = 0.5f * net.bettercombat.BetterCombatMod.config.getUpswingMultiplier();
-                check(screen.children().stream().anyMatch(w -> w instanceof ButtonWidget b
-                        && b.getMessage().getString().equals("Extension")) == Bcl.EXTENSION, "Extension visibility");
+                checkExtensionFields(screen, "Speed ×", "Stamina ×", "Damage type");
+                check(input(screen, "Damage ×").getText().isEmpty(), "Default became explicit");
+                checkSteps(screen);
+                input(screen, "Damage ×").setText("1");
+                check(editor.draft.attack().has("damage_multiplier"), "Explicit default was omitted");
+                beside(screen, "Damage ×", "×");
+                check(!editor.draft.attack().has("damage_multiplier"), "Reset damage");
+                beside(screen, "Upswing", "×");
+                check(!editor.draft.attack().has("upswing") && motion.frame == -1, "Reset upswing");
+                input(screen, "Upswing").setText("0.5");
                 if (!Bcl.EXTENSION) {
                     var test = new Bcl();
                     test.library.put("base", JsonParser.parseString("""
@@ -223,30 +275,33 @@ public final class Smoke implements ClientModInitializer {
                             {"attacks":[{"attack_speed_multiplier":1,"stamina_cost_multiplier":0.75,"damage_type":""}]}
                             """).getAsJsonObject()));
                     checkExtension(editor.draft.attributes);
+                    press(mc, "Properties");
+                    checkExtensionFields(screen, "Two-handed pose");
+                    press(mc, "Attacks 2");
                     press(mc, "Previous");
+                    checkExtensionFields(screen, "Speed ×", "Stamina ×", "Damage type");
                     check(motion.frame == -Math.round(20 * upswing), "Extension timing active without mod");
                     return true;
                 }
                 press(mc, "Properties");
-                type(screen, "Two-handed pose", "bettercombat:pose_two_handed_sword");
+                checkExtensionFields(screen, "Two-handed pose");
+                input(screen, "Two-handed pose").setText("bettercombat:pose_two_handed_sword");
                 press(mc, "Attacks 2");
-                press(mc, "Extension");
-                type(screen, "Attack speed ×", "2");
+                input(screen, "Speed ×").setText("2");
                 check(motion.frame == -Math.round(10 * upswing), "Speed did not update impact");
-                press(mc, "Reset");
+                beside(screen, "Speed ×", "×");
                 check(!editor.draft.attack().has("attack_speed_multiplier") && motion.frame == -Math.round(20 * upswing), "Reset speed");
                 press(mc, "Previous");
-                type(screen, "Attack speed ×", "1.25");
-                type(screen, "Stamina cost ×", "0.75");
-                press(mc, "Find");
+                input(screen, "Speed ×").setText("1.25");
+                input(screen, "Stamina ×").setText("0.75");
+                beside(screen, "Damage type", "…");
                 search(mc, "minecraft:magic");
                 press(mc, "minecraft:magic");
                 check(motion.frame == -Math.round(16 * upswing), "Extension timing");
                 checkExtension(editor.draft.attributes);
             }
             case 6 -> {
-                screenshot(mc, "extension");
-                press(mc, "Back");
+                screenshot(mc, "inline-extension");
                 return true;
             }
         }
@@ -304,12 +359,17 @@ public final class Smoke implements ClientModInitializer {
                     check(editor.draft.validate().attacks()[0].damageMultiplier() == 1, "Implicit damage");
                 } catch (Exception e) { throw new AssertionError(e); }
                 press(mc, "+ New");
+                checkExtensionFields((EditorScreen) mc.currentScreen, "Two-handed pose");
                 editor.draft.name = "smoke";
                 press(mc, "Attacks 1");
             }
             case 5 -> {
                 press(mc, "↓");
                 press(mc, "−");
+                var screen = (EditorScreen) mc.currentScreen;
+                beside(screen, "Swing sound", "×");
+                check(!editor.draft.attack().has("swing_sound"), "Reset sound");
+                beside(screen, "Angle", "×");
                 editor.draft.attack().addProperty("damage_multiplier", 1.37);
                 press(mc, "Conditions 0");
                 press(mc, "[ ] Main hand only");
@@ -373,10 +433,16 @@ public final class Smoke implements ClientModInitializer {
                     check(!motion.trail.visible(2), "Invalid placement still visible");
                     roll.setText("32");
                     check(motion.trail.visible(2), "Trail edit did not refresh");
+                    beside(screen, "Roll", "×");
+                    check(roll.getText().isEmpty() && motion.trail.visible(2), "Reset trail offset");
+                    roll.setText("32");
                     return;
                 }
                 screenshot(mc, "trails");
                 press(mc, "Colors");
+                press(mc, "Glow off");
+                beside(screen, "Primary · RRGGBBAA", "×");
+                check(!editor.draft.attributes.has("trail_appearance"), "Reset single color layer");
                 press(mc, "Glow off");
             }
             case 10 -> {
@@ -467,6 +533,9 @@ public final class Smoke implements ClientModInitializer {
                 check(editor.status.contains("External changes"), "Stale draft warning");
                 editor.select("bcl:presets/smoke");
                 checkExtension(editor.draft.attributes);
+                check(!editor.draft.attack().has("angle")
+                                && WeaponRegistry.getAttributes(mc.player.getMainHandStack()).attacks()[0].angle() == 0,
+                        "Reset angle persisted in JSON");
                 System.out.println("BCL Extension round trip passed, installed=" + Bcl.EXTENSION);
                 editor.draft.targets.clear();
                 press(mc, "Save & apply");

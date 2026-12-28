@@ -8,13 +8,14 @@ import net.bettercombat.api.WeaponAttributesHelper;
 import net.minecraft.util.Identifier;
 
 import java.io.StringReader;
+import java.math.BigDecimal;
 import java.util.LinkedHashSet;
 import java.util.Set;
 
 final class Draft {
     static final String SWORD = """
-            {"attributes":{"category":"sword","range_bonus":0,"attacks":[{
-              "hitbox":"HORIZONTAL_PLANE","damage_multiplier":1,"angle":120,"upswing":0.5,
+            {"attributes":{"category":"sword","attacks":[{
+              "hitbox":"HORIZONTAL_PLANE","angle":120,"upswing":0.5,
               "animation":"bettercombat:one_handed_slash_horizontal_right",
               "swing_sound":{"id":"bettercombat:sword_slash"}}]}}
             """;
@@ -59,13 +60,33 @@ final class Draft {
 
     static String value(JsonObject obj, String key) {
         if (obj.has(key)) return obj.get(key).isJsonNull() ? "" : obj.get(key).getAsString();
-        // Show Better Combat defaults without adding omitted fields to the file.
+        return defaultValue(key);
+    }
+
+    static String defaultValue(String key) {
         return switch (key) {
             case "damage_multiplier", "attack_speed_multiplier", "stamina_cost_multiplier" -> "1";
             case "angle", "upswing", "range_bonus", "x_addition", "y_addition", "z_addition",
                     "local_yaw", "pitch_addition", "roll_set" -> "0";
             default -> "";
         };
+    }
+
+    static double attackLimit(String key) {
+        return switch (key) {
+            case "upswing" -> 1;
+            case "angle" -> 360;
+            case "attack_speed_multiplier", "stamina_cost_multiplier" -> Float.MAX_VALUE;
+            default -> Double.MAX_VALUE;
+        };
+    }
+
+    static String step(String key, String text, int direction, boolean fine) {
+        double current = Double.parseDouble(text.isBlank() || text.equals(".") ? defaultValue(key) : text);
+        double amount = key.equals("angle") ? (fine ? 5 : 15) : (fine ? 0.05 : 0.1);
+        var next = BigDecimal.valueOf(current).add(BigDecimal.valueOf(direction * amount))
+                .max(BigDecimal.ZERO).min(BigDecimal.valueOf(attackLimit(key)));
+        return next.doubleValue() == current ? text : next.stripTrailingZeros().toPlainString();
     }
 
     static void putNumber(JsonObject obj, String key, String text) {
@@ -113,8 +134,10 @@ final class Draft {
             }
         }
         if (attributes.has("range_bonus")) number(attributes, "range_bonus");
-        for (String key : new String[]{"pose", "off_hand_pose", "two_handed_pose"})
+        for (String key : new String[]{"pose", "off_hand_pose"})
             if (!value(attributes, key).isEmpty()) resource(value(attributes, key));
+        if (Bcl.EXTENSION && !value(attributes, "two_handed_pose").isEmpty())
+            resource(value(attributes, "two_handed_pose"));
         for (int i = 0; i < attacks.size(); i++) {
             JsonObject a = attacks.get(i).getAsJsonObject();
             try {
@@ -129,8 +152,8 @@ final class Draft {
                 if (Bcl.EXTENSION) {
                     float speed = (float) number(a, "attack_speed_multiplier");
                     float stamina = (float) number(a, "stamina_cost_multiplier");
-                    if (!Float.isFinite(speed) || speed <= 0 || !Float.isFinite(stamina) || stamina < 0)
-                        throw new IllegalArgumentException("Attack speed must be positive and stamina cost must be ≥ 0.");
+                    if (!Float.isFinite(speed) || speed < 0 || !Float.isFinite(stamina) || stamina < 0)
+                        throw new IllegalArgumentException("Attack speed and stamina cost must be ≥ 0.");
                     String type = value(a, "damage_type");
                     if (!type.isEmpty()) resource(type);
                 }

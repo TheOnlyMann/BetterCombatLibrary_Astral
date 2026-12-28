@@ -144,9 +144,21 @@ final class TrailEditor {
                 d.dirty = true;
             };
             int y = 47 + i * 61;
-            var input = screen.field(0, y, w - 90, (i == 0 ? "Primary" : "Secondary") + " · RRGGBBAA", hex, v -> {});
+            var input = screen.field(0, y, w - 109, (i == 0 ? "Primary" : "Secondary") + " · RRGGBBAA",
+                    rgba == null ? "" : hex, v -> {});
+            input.setPlaceholder(Text.literal(PALETTE[i]).withColor(0x999999));
+            // A Part pairs color with glow. Omitting just color_rgba would make the layer transparent.
+            var reset = screen.button(w - 107, y + 11, 18, "×", () -> {
+                style.remove(key);
+                if (style.size() == 0 && (!trail.has("conditional") || trail.getAsJsonObject("conditional").size() == 0))
+                    d.attributes.remove("trail_appearance");
+                changed(d);
+            });
+            reset.setTooltip(Tooltip.of(Text.literal("Reset " + key + " color and glow")));
+            reset.active = style.has(key);
             input.setMaxLength(8);
             input.setChangedListener(v -> {
+                reset.active = true;
                 boolean valid = v.matches("[0-9a-fA-F]{8}");
                 input.setEditableColor(valid ? 0xffffff : 0xff6666);
                 if (valid) layer.addProperty("color_rgba", Long.parseLong(v, 16));

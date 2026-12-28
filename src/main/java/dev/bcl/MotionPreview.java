@@ -94,13 +94,12 @@ final class MotionPreview {
         var animation = Identifier.tryParse(animationId);
         available = animation != null && PlayerAnimationRegistry.getAnimation(animation) instanceof KeyframeAnimation;
         var value = attack.getAsJsonPrimitive("upswing");
-        float upswing = value != null && value.isNumber() ? value.getAsFloat() : 0.5f;
+        float upswing = value != null && value.isNumber() ? value.getAsFloat() : 0f;
         upswing = Math.clamp(upswing, 0f, 1f) * BetterCombatMod.config.getUpswingMultiplier();
         var speed = Bcl.EXTENSION ? attack.getAsJsonPrimitive("attack_speed_multiplier") : null;
-        duration = 20f;
+        float multiplier = speed != null && speed.isNumber() ? speed.getAsFloat() : 1f;
         // Bound the synchronous seek to impact in the trail editor.
-        if (speed != null && speed.isNumber() && speed.getAsFloat() > 0)
-            duration = Math.clamp(20f / speed.getAsFloat(), 1f, 200f);
+        duration = multiplier > 0 ? Math.clamp(20f / multiplier, 1f, 200f) : 0f;
         frame = -Math.max(1, Math.round(duration * upswing));
         var attributes = draft.attributes;
         double base = client.player.getAttributeBaseValue(EntityAttributes.PLAYER_ENTITY_INTERACTION_RANGE);
@@ -111,7 +110,7 @@ final class MotionPreview {
         hitbox.prepare(draft, this, (float) reach);
         trail.prepare(draft, this, off, (float) reach);
         var animator = (PlayerAttackAnimatable) player;
-        if (!available) {
+        if (!available || duration == 0) {
             animator.stopAttackAnimation(0);
             if (hold) frame = 2;
             return;
@@ -122,7 +121,7 @@ final class MotionPreview {
     }
 
     void tick() {
-        if (hold && frame >= 2) return;
+        if (duration == 0 || hold && frame >= 2) return;
         frame++;
         elapsed++;
         // Singleplayer pauses while the editor is open. Advance only the animation layer.
@@ -179,8 +178,9 @@ final class MotionPreview {
         } finally {
             ctx.disableScissor();
         }
-        if (hold && trail.hint != null || !available)
-            ctx.drawTextWithShadow(client.textRenderer, hold && trail.hint != null ? trail.hint : "Motion unavailable",
-                    x + 5, y + height - 12, 0xff978c);
+        String hint = hold ? trail.hint : null;
+        if (!available) hint = "Motion unavailable";
+        else if (!hold && duration == 0) hint = "Speed is zero";
+        if (hint != null) ctx.drawTextWithShadow(client.textRenderer, hint, x + 5, y + height - 12, 0xff978c);
     }
 }
